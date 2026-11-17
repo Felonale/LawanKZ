@@ -39,10 +39,10 @@ def main() -> int:
                 wait_until="domcontentloaded",
                 timeout=120_000,
             )
-            page.get_by_text("Предсказанный нормативный акт").wait_for(
+            page.get_by_text("Наиболее вероятный исходный документ").wait_for(
                 state="visible", timeout=120_000
             )
-            page.locator('[data-testid="probability-bars"]').wait_for(
+            page.locator('[data-testid="stProgress"]').first.wait_for(
                 state="visible", timeout=120_000
             )
             page.wait_for_function(
@@ -53,10 +53,41 @@ def main() -> int:
             page.wait_for_timeout(750)
             if page.locator("[data-testid='stException']").count():
                 raise RuntimeError(f"Streamlit показал исключение в тесте {sample_id}")
+            if sample_id == 1:
+                page.locator('[data-testid="stSidebarHeader"]').hover()
+                page.get_by_role("button", name="Collapse sidebar").click()
+                page.get_by_role("button", name="Expand sidebar").wait_for(
+                    state="visible", timeout=10_000
+                )
+                page.get_by_role("button", name="Expand sidebar").click()
+                page.get_by_text("Учебный NLP-прототип").wait_for(
+                    state="visible", timeout=10_000
+                )
             output_path = OUTPUT_DIR / f"test_{sample_id}.png"
             page.screenshot(path=str(output_path), full_page=False)
             print(f"Тест {sample_id}: {output_path}")
             context.close()
+
+        mobile_context = browser.new_context(
+            viewport={"width": 390, "height": 844},
+            device_scale_factor=1,
+            color_scheme="light",
+        )
+        mobile_page = mobile_context.new_page()
+        mobile_page.goto(BASE_URL, wait_until="domcontentloaded", timeout=120_000)
+        mobile_page.get_by_text("Анализ НПА", exact=True).wait_for(
+            state="visible", timeout=120_000
+        )
+        mobile_page.wait_for_timeout(500)
+        has_horizontal_overflow = mobile_page.evaluate(
+            "document.documentElement.scrollWidth > window.innerWidth + 1"
+        )
+        if has_horizontal_overflow:
+            raise RuntimeError("Мобильная версия прокручивается по горизонтали")
+        mobile_path = OUTPUT_DIR / "mobile.png"
+        mobile_page.screenshot(path=str(mobile_path), full_page=False)
+        print(f"Мобильная версия: {mobile_path}")
+        mobile_context.close()
         browser.close()
     return 0
 

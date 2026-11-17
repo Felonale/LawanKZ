@@ -31,3 +31,6 @@ examples/*.report.md
 /*.pdf
 /*.docx
 /*.pptx
+
+tests/
+scripts/

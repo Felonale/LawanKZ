@@ -1,5 +1,3 @@
-"""Пятая неделя второго РК: инференс fine-tuned RuBERT для веб-интерфейса."""
-
 from __future__ import annotations
 
 import json
@@ -15,7 +13,6 @@ MIN_INPUT_CHARACTERS = 20
 
 
 def validate_input_text(text: str) -> str:
-    """Нормализовать пользовательский текст и отклонить пустой ввод."""
     normalized = " ".join(text.split())
     if len(normalized) < MIN_INPUT_CHARACTERS:
         raise ValueError(
@@ -39,7 +36,6 @@ def load_model_bundle(model_dir: Path) -> tuple[Any, Any]:
 
 
 def confidence_level(confidence: float) -> str:
-    """Перевести числовую уверенность в понятную учебную подпись."""
     if confidence >= 0.75:
         return "высокая"
     if confidence >= 0.45:
@@ -54,7 +50,6 @@ def predict_text(
     *,
     max_tokens: int = MAX_TOKENS,
 ) -> dict:
-    """Классифицировать текст, усреднив логиты всех его фрагментов."""
     import torch
 
     normalized = validate_input_text(text)
@@ -98,7 +93,6 @@ def predict_text(
 
 
 def select_control_examples(articles: list[dict], *, count: int = 5) -> list[dict]:
-    """Выбрать по одному воспроизводимому test-примеру из разных классов."""
     if count < 1:
         raise ValueError("Нужно выбрать хотя бы один контрольный пример")
     _, test_indices = split_dataset(articles)

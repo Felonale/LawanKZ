@@ -1,9 +1,37 @@
 [theme]
+base = "light"
 primaryColor = "#2563EB"
-backgroundColor = "#F5F7FB"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#0F172A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FC"
+textColor = "#172033"
+linkColor = "#1D4ED8"
+borderColor = "#D8E0EE"
 font = "sans-serif"
+headingFont = "sans-serif"
+codeFont = "monospace"
+baseFontSize = 15
+baseRadius = "large"
+buttonRadius = "medium"
+showWidgetBorder = true
+showSidebarBorder = true
+paddingTop = "1.5rem"
+paddingBottom = "3rem"
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 700
+headingFontSizes = ["2.15rem", "1.55rem", "1.2rem", "1rem", "0.9rem", "0.8rem"]
+chartCategoricalColors = ["#2563EB", "#0891B2", "#7C3AED", "#059669", "#EA580C", "#DC2626"]
+
+[theme.sidebar]
+backgroundColor = "#EEF3FF"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#172033"
+primaryColor = "#1D4ED8"
+linkColor = "#1D4ED8"
+borderColor = "#C9D5EA"
+codeBackgroundColor = "#FFFFFF"
+codeTextColor = "#172033"
+paddingTop = "1rem"
+paddingBottom = "1.5rem"
 
 [browser]
 gatherUsageStats = false

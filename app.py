@@ -1,14 +1,21 @@
-"""Streamlit-приложение пятой недели: классификация фрагментов НПА."""
+"""Streamlit-интерфейс для классификации фрагментов НПА."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import streamlit as st
 
 from lawankz.rk2_week2 import LABEL_NAMES
-from lawankz.rk2_week5 import load_control_examples, load_model_bundle, predict_text
+from lawankz.rk2_week5 import (
+    MIN_INPUT_CHARACTERS,
+    load_control_examples,
+    load_model_bundle,
+    predict_text,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -17,100 +24,147 @@ EXAMPLES_PATH = PROJECT_ROOT / "results" / "rk2_week5" / "control_examples.json"
 
 
 st.set_page_config(
-    page_title="LawanKZ — классификация НПА",
-    page_icon="⚖️",
+    page_title="LawanKZ — анализ НПА",
+    page_icon=":material/balance:",
     layout="wide",
-    initial_sidebar_state="expanded",
-)
-
-st.markdown(
-    """
-<style>
-    .stApp { background: #f5f7fb; }
-    .block-container { max-width: 1180px; padding-top: 2.2rem; padding-bottom: 3rem; }
-    .hero {
-        padding: 1.65rem 1.8rem;
-        border-radius: 20px;
-        color: white;
-        background: linear-gradient(120deg, #172554 0%, #1d4ed8 62%, #0891b2 100%);
-        box-shadow: 0 12px 35px rgba(23, 37, 84, .18);
-        margin-bottom: 1.4rem;
-    }
-    .hero h1 { margin: 0 0 .35rem 0; font-size: 2.05rem; }
-    .hero p { margin: 0; color: #dbeafe; font-size: 1.02rem; }
-    .result-card {
-        padding: 1.25rem 1.35rem;
-        border: 1px solid #bfdbfe;
-        border-left: 6px solid #2563eb;
-        border-radius: 16px;
-        background: white;
-        box-shadow: 0 8px 24px rgba(30, 64, 175, .08);
-    }
-    .result-label { color: #64748b; font-size: .86rem; text-transform: uppercase; letter-spacing: .07em; }
-    .result-value { color: #172554; font-size: 1.55rem; font-weight: 750; margin-top: .2rem; }
-    div[data-testid="stMetric"] {
-        background: white; border: 1px solid #e2e8f0; padding: .85rem 1rem; border-radius: 14px;
-    }
-    div[data-testid="stMetricValue"] { font-size: 1.65rem; }
-    .prob-row { margin: .72rem 0; }
-    .prob-meta { display: flex; justify-content: space-between; gap: 1rem; color: #334155; font-size: .88rem; }
-    .prob-track { height: 10px; margin-top: .28rem; border-radius: 999px; background: #dbeafe; overflow: hidden; }
-    .prob-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #0891b2); }
-    div.stButton > button { border-radius: 12px; font-weight: 650; min-height: 2.8rem; }
-    [data-testid="stSidebar"] { background: #eef2ff; }
-    [data-testid="stToolbar"] { display: none; }
-</style>
-""",
-    unsafe_allow_html=True,
+    initial_sidebar_state="auto",
 )
 
 
 @st.cache_resource(show_spinner=False)
-def get_model_bundle():
+def get_model_bundle() -> tuple[Any, Any]:
+    """Один раз загрузить тяжёлую модель и повторно использовать её между запусками."""
     return load_model_bundle(MODEL_DIR)
 
 
-def show_result(result: dict, expected_label: str | None = None) -> None:
-    st.markdown(
-        f"""
-        <div class="result-card">
-            <div class="result-label">Предсказанный нормативный акт</div>
-            <div class="result-value">{result['predicted_label_ru']}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+def clear_result() -> None:
+    """Убрать результат, который уже не соответствует тексту в поле ввода."""
+    for key in ("last_result", "last_analyzed_text"):
+        if key in st.session_state:
+            del st.session_state[key]
+
+
+def clear_input() -> None:
+    """Очистить редактор и связанный с ним результат."""
+    st.session_state.analysis_text = ""
+    clear_result()
+
+
+def result_as_json(result: dict[str, Any], analyzed_text: str) -> str:
+    """Подготовить читаемый JSON-файл с исходным текстом и ответом модели."""
+    return json.dumps(
+        {"text": analyzed_text, "result": result},
+        ensure_ascii=False,
+        indent=2,
     )
-    st.write("")
+
+
+def show_probabilities(probabilities: list[dict[str, Any]]) -> None:
+    """Показать ранжирование классов штатными компонентами Streamlit."""
+    st.markdown("#### Вероятности по всем классам")
+    for item in probabilities:
+        probability = float(item["probability"])
+        st.progress(
+            probability,
+            text=f"**{item['label_ru']}** — {probability:.1%}",
+        )
+
+    with st.expander(
+        "Точные значения",
+        icon=":material/table_view:",
+    ):
+        probability_frame = pd.DataFrame(probabilities)[
+            ["label_ru", "probability"]
+        ].rename(columns={"label_ru": "Класс", "probability": "Вероятность"})
+        probability_frame["Вероятность"] = probability_frame["Вероятность"].map(
+            lambda value: f"{value:.2%}"
+        )
+        st.dataframe(
+            probability_frame,
+            hide_index=True,
+            width="stretch",
+            alt="Точные вероятности классов нормативных актов",
+        )
+
+
+def show_result(
+    result: dict[str, Any],
+    analyzed_text: str,
+    expected_label: str | None = None,
+) -> None:
+    """Показать предсказание и коротко объяснить, насколько оно надёжно."""
+    ranked = result["probabilities"]
+    runner_up = ranked[1] if len(ranked) > 1 else None
+    margin = (
+        float(result["confidence"]) - float(runner_up["probability"])
+        if runner_up
+        else float(result["confidence"])
+    )
+
+    st.caption("Наиболее вероятный исходный документ")
+    st.subheader(
+        result["predicted_label_ru"],
+        icon=":material/gavel:",
+    )
+
+    confidence_colors = {"высокая": "green", "средняя": "orange", "низкая": "red"}
+    level = str(result["confidence_level"])
+    st.badge(
+        f"{level.capitalize()} уверенность",
+        icon=":material/verified:" if level == "высокая" else ":material/info:",
+        color=confidence_colors.get(level, "gray"),
+    )
+
     metric_left, metric_middle, metric_right = st.columns(3)
-    metric_left.metric("Уверенность", f"{result['confidence']:.1%}")
-    metric_middle.metric("Уровень", result["confidence_level"].capitalize())
-    metric_right.metric("Фрагменты", result["chunk_count"])
+    metric_left.metric(
+        "Уверенность",
+        f"{float(result['confidence']):.1%}",
+        icon=":material/query_stats:",
+        border=True,
+    )
+    metric_middle.metric(
+        "Отрыв",
+        f"{margin:.1%}",
+        icon=":material/leaderboard:",
+        border=True,
+        help="Разница между первым и вторым местом. Чем больше отрыв, тем однозначнее выбор модели.",
+    )
+    metric_right.metric(
+        "Фрагментов",
+        int(result["chunk_count"]),
+        icon=":material/segment:",
+        border=True,
+    )
+
+    if level == "низкая":
+        st.warning(
+            "Несколько классов получили близкие оценки. Такой ответ лучше считать гипотезой, а не выводом.",
+            icon=":material/warning:",
+        )
+
     if expected_label:
         if result["predicted_label"] == expected_label:
-            st.success("Контрольный ответ совпал с известным источником статьи.", icon="✅")
+            st.success(
+                "Контрольный ответ совпал с известным источником статьи.",
+                icon=":material/check_circle:",
+            )
         else:
             st.warning(
                 "Предсказание не совпало с источником статьи. Это полезный пример ошибки модели.",
-                icon="⚠️",
+                icon=":material/error:",
             )
-    st.markdown("#### Вероятности по всем классам")
-    probability_frame = pd.DataFrame(result["probabilities"])[
-        ["label_ru", "probability"]
-    ].rename(columns={"label_ru": "Класс", "probability": "Вероятность"})
-    bars = "".join(
-        f'<div class="prob-row">'
-        f'<div class="prob-meta"><span>{row["Класс"]}</span>'
-        f'<strong>{row["Вероятность"]:.1%}</strong></div>'
-        f'<div class="prob-track"><div class="prob-fill" '
-        f'style="width:{row["Вероятность"] * 100:.2f}%"></div></div>'
-        f'</div>'
-        for _, row in probability_frame.iterrows()
+
+    show_probabilities(ranked)
+    st.download_button(
+        "Скачать результат в JSON",
+        data=result_as_json(result, analyzed_text),
+        file_name="lawankz_analysis.json",
+        mime="application/json",
+        icon=":material/download:",
+        width="stretch",
+        on_click="ignore",
+        key="download_result",
     )
-    st.markdown(f'<div data-testid="probability-bars">{bars}</div>', unsafe_allow_html=True)
-    with st.expander("Показать точные значения"):
-        table = probability_frame.copy()
-        table["Вероятность"] = table["Вероятность"].map(lambda value: f"{value:.2%}")
-        st.dataframe(table, hide_index=True, width="stretch")
 
 
 examples = load_control_examples(EXAMPLES_PATH)
@@ -120,45 +174,62 @@ try:
 except ValueError:
     initial_index = 0
 
-if examples and "analysis_text" not in st.session_state:
-    st.session_state.analysis_text = examples[initial_index]["text"]
+# Всё пользовательское состояние инициализируется в одном месте.
+if "analysis_text" not in st.session_state:
+    st.session_state.analysis_text = examples[initial_index]["text"] if examples else ""
 if "control_choice" not in st.session_state:
     st.session_state.control_choice = initial_index
 
 
 def update_example_text() -> None:
+    """Подставить выбранный контрольный пример и сбросить старый результат."""
     if examples:
         st.session_state.analysis_text = examples[st.session_state.control_choice]["text"]
+    clear_result()
 
+
+model_ready = (MODEL_DIR / "model.safetensors").exists()
 
 with st.sidebar:
-    st.markdown("## ⚖️ LawanKZ")
-    st.caption("Учебный NLP-прототип · 5-я неделя")
-    st.divider()
-    st.markdown("**Модель**")
-    st.code("fine-tuned RuBERT", language=None)
-    st.markdown("**Поддерживаемые классы**")
-    for label in LABEL_NAMES.values():
-        st.markdown(f"- {label}")
-    st.divider()
+    st.title("LawanKZ", icon=":material/balance:")
+    st.caption("Учебный NLP-прототип для анализа нормативных правовых актов")
+    st.badge(
+        "Модель готова" if model_ready else "Модель не найдена",
+        icon=":material/check_circle:" if model_ready else ":material/error:",
+        color="green" if model_ready else "red",
+    )
+
+    with st.container(border=True):
+        st.markdown("**Модель**")
+        st.caption("Fine-tuned RuBERT · 6 классов · локальный запуск")
+
+    with st.expander(
+        "Поддерживаемые классы",
+        icon=":material/category:",
+    ):
+        for label in LABEL_NAMES.values():
+            st.markdown(f":material/description: {label}")
+
     st.caption(
         "Результат носит исследовательский характер и не является юридической консультацией."
     )
 
+
+st.title("Анализ НПА", icon=":material/article:")
 st.markdown(
-    """
-<div class="hero">
-    <h1>Анализ текста нормативного акта</h1>
-    <p>Вставьте фрагмент закона — модель определит наиболее вероятный исходный документ.</p>
-</div>
-""",
-    unsafe_allow_html=True,
+    "Вставьте фрагмент закона или выберите контрольный пример. "
+    "Модель оценит, из какого нормативного акта мог быть взят текст."
 )
+with st.container(horizontal=True, gap="xsmall"):
+    st.badge("RuBERT", icon=":material/memory:", color="primary")
+    st.badge("6 классов", icon=":material/category:", color="blue")
+    st.badge("Локальная модель", icon=":material/lock:", color="gray")
 
-input_column, result_column = st.columns([1.08, 0.92], gap="large")
+st.space("small")
+input_column, result_column = st.columns([1.05, 0.95], gap="large")
 
-with input_column:
-    st.markdown("### 1. Введите текст")
+with input_column.container(border=True, height="stretch"):
+    st.subheader("Исходный текст", icon=":material/edit_note:")
     if examples:
         st.selectbox(
             "Контрольный пример",
@@ -168,59 +239,100 @@ with input_column:
             ),
             key="control_choice",
             on_change=update_example_text,
-            help="Все примеры взяты из отложенной test-выборки и не участвовали в обучении.",
+            help="Примеры взяты из test-выборки и не участвовали в обучении.",
         )
+
     text = st.text_area(
         "Текст статьи или фрагмента",
         key="analysis_text",
         height=330,
-        placeholder="Например: оператор обязан обеспечить защиту персональных данных...",
-        label_visibility="collapsed",
+        placeholder="Например: оператор обязан обеспечить защиту персональных данных…",
+        on_change=clear_result,
     )
-    word_count = len(text.split()) if text else 0
-    st.caption(f"Слов: {word_count}. Длинный текст автоматически делится на фрагменты.")
-    analyze_clicked = st.button(
-        "Анализировать текст",
+    normalized_text = " ".join(text.split())
+    word_count = len(normalized_text.split()) if normalized_text else 0
+    input_ready = len(normalized_text) >= MIN_INPUT_CHARACTERS
+    st.caption(
+        f"{word_count} слов · {len(normalized_text)} символов. "
+        "Длинный текст автоматически делится на фрагменты."
+    )
+    if text and not input_ready:
+        st.caption(f"Для анализа нужно не менее {MIN_INPUT_CHARACTERS} символов.")
+
+    analyze_column, clear_column = st.columns([3, 1])
+    analyze_clicked = analyze_column.button(
+        "Анализировать",
         type="primary",
         width="stretch",
-        icon="🔎",
+        icon=":material/search_insights:",
+        disabled=not input_ready or not model_ready,
+        shortcut="Mod+Enter",
+        key="analyze_text",
+    )
+    clear_column.button(
+        "Очистить",
+        width="stretch",
+        icon=":material/ink_eraser:",
+        on_click=clear_input,
+        disabled=not bool(text),
+        key="clear_text",
     )
 
 autorun = st.query_params.get("autorun", "0") == "1"
-should_run = analyze_clicked or (autorun and not st.session_state.get("autorun_done", False))
+should_run = analyze_clicked or (
+    autorun and input_ready and model_ready and not st.session_state.get("autorun_done", False)
+)
 
-with result_column:
-    st.markdown("### 2. Результат")
+with result_column.container(border=True, height="stretch"):
+    st.subheader("Результат анализа", icon=":material/analytics:")
     if should_run:
         try:
-            with st.spinner("RuBERT читает текст и сравнивает шесть классов..."):
+            with st.spinner("RuBERT читает текст и сравнивает шесть классов…"):
                 tokenizer, model = get_model_bundle()
                 result = predict_text(text, tokenizer, model)
             st.session_state.last_result = result
+            st.session_state.last_analyzed_text = text
             st.session_state.autorun_done = True
         except (ValueError, FileNotFoundError) as error:
-            st.error(str(error), icon="🚫")
-    if "last_result" in st.session_state:
+            st.error(str(error), icon=":material/block:")
+
+    result_is_current = (
+        "last_result" in st.session_state
+        and st.session_state.get("last_analyzed_text") == text
+    )
+    if result_is_current:
         expected = None
         if examples:
-            expected = examples[st.session_state.control_choice]["expected_label"]
-        show_result(st.session_state.last_result, expected)
+            selected_example = examples[st.session_state.control_choice]
+            if text == selected_example["text"]:
+                expected = selected_example["expected_label"]
+        show_result(st.session_state.last_result, text, expected)
     else:
         st.info(
-            "После запуска здесь появятся класс, уверенность и диаграмма всех вероятностей.",
-            icon="💡",
+            "Введите текст и нажмите «Анализировать». Здесь появятся предполагаемый документ, уверенность и сравнение всех классов.",
+            icon=":material/touch_app:",
         )
+        with st.container(border=True):
+            st.markdown("**Как читать будущий результат**")
+            st.markdown(
+                "- **Уверенность** — доля вероятности победившего класса.\n"
+                "- **Отрыв** — разница между первым и вторым местом.\n"
+                "- Чем оба числа выше, тем однозначнее ответ модели."
+            )
 
-st.divider()
-with st.expander("Как это работает?"):
+
+with st.expander(
+    "Как модель получает ответ",
+    icon=":material/schema:",
+):
     st.markdown(
         """
-1. Текст делится на фрагменты, чтобы не превысить ограничение BERT.
-2. Токенизатор превращает слова в числовые идентификаторы.
-3. Fine-tuned RuBERT выдаёт шесть наборов оценок — по одному на каждый класс.
+1. Текст делится на фрагменты, чтобы поместиться в ограничение BERT.
+2. Токенизатор превращает слова и части слов в числовые идентификаторы.
+3. Fine-tuned RuBERT выдаёт оценку для каждого из шести классов.
 4. Для длинного текста оценки фрагментов усредняются.
 5. Softmax превращает оценки в вероятности, сумма которых равна 100%.
 
-Низкая уверенность означает, что несколько документов используют похожую лексику.
+Низкая уверенность или маленький отрыв означают, что несколько документов используют похожую лексику.
 """
     )
