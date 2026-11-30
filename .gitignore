@@ -1,4 +1,5 @@
 .venv/
+.venv-openvino/
 .venv-py314-backup/
 __pycache__/
 *.py[cod]
